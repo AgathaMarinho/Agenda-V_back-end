@@ -5,8 +5,23 @@ const sequelize = require('../db');
 const usuario = sequelize.define('usuario', {
   id: { type: DataTypes.BIGINT, primaryKey: true, autoIncrement: true },
   nome: { type: DataTypes.STRING(50), allowNull: false, validate: { len: [2, 50] } },
-  email: { type: DataTypes.STRING(255), allowNull: false, unique: true, validate: { isEmail: true } },
+  email: {
+    type: DataTypes.STRING(255),
+    allowNull: false,
+    unique: true,
+    validate: { isEmail: true },
+    set(valor) {
+      this.setDataValue('email', typeof valor === 'string' ? valor.trim().toLowerCase() : valor);
+    },
+  },
   senha: { type: DataTypes.STRING(255), allowNull: false },
+  tipo: {
+    type: DataTypes.STRING(10),
+    allowNull: false,
+    defaultValue: 'comum',
+    validate: { isIn: [['comum', 'admin']] },
+  },
+  versao_token: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   criado_em: { type: DataTypes.DATE, allowNull: false, defaultValue: sequelize.literal('now()') },
 }, { tableName: 'usuario', timestamps: false });
 

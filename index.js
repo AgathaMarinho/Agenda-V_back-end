@@ -1,13 +1,32 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
 
 const app = express();
+app.set('trust proxy', 1); // IP correto atrás da Vercel
+app.use(helmet());
 app.use(cors({ origin: process.env.FRONTEND_URL }));
-app.use(express.json());
+app.use(express.json({ limit: '20kb' }));
 
+app.use('/auth', require('./routes/auth'));
 app.use('/usuarios', require('./routes/usuarios'));
 app.use('/tarefas', require('./routes/tarefas'));
 
-app.listen(process.env.PORT || 3000); 
+// Erros de todas as rotas (Express 5 já captura os das funções async)
+app.use((erro, req, res, next) => {
+  if (erro.name === 'SequelizeUniqueConstraintError') {
+    return res.status(409).json({ erro: 'Registro já existe' });
+  }
+  if (erro.name === 'SequelizeValidationError') {
+    return res.status(400).json({ erro: 'Dados inválidos' });
+  }
+  if (erro.status >= 400 && erro.status < 500) {
+    return res.status(erro.status).json({ erro: 'Requisição inválida' });
+  }
+  console.error(erro.name); // não registra o SQL, que pode conter dados pessoais
+  res.status(500).json({ erro: 'Erro interno' });
+});
+
+app.listen(process.env.PORT || 3000);
 module.exports = app;
