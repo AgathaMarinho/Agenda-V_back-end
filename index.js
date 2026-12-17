@@ -6,7 +6,8 @@ const helmet = require('helmet');
 const app = express();
 app.set('trust proxy', 1); // IP correto atrás da Vercel
 app.use(helmet());
-app.use(cors({ origin: process.env.FRONTEND_URL }));
+const origens = (process.env.FRONTEND_URL ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+app.use(cors({ origin: origens }));
 app.use(express.json({ limit: '20kb' }));
 
 app.use('/auth', require('./routes/auth'));
