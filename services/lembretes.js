@@ -1,7 +1,6 @@
 const sequelize = require('../db');
 const { QueryTypes } = require('sequelize');
 const nodemailer = require('nodemailer');
-const webpush = require('web-push');
 const crypto = require('crypto');
 const { usuario, tarefa } = require('../models');
 
@@ -21,12 +20,14 @@ const transporter = nodemailer.createTransport({
   },
 });
 
-// Configura o web-push só quando for enviar um push. Fazer isso ao carregar o arquivo
-// derrubava a API inteira sempre que as variáveis VAPID_* não existiam ou eram inválidas.
-let webpushConfigurado = false;
+// O web-push 4 é um módulo ESM puro e este projeto é CommonJS. Um require() dele quebra
+// ao carregar o arquivo (ERR_REQUIRE_ESM) em versões do Node sem suporte a require(esm),
+// derrubando a API inteira. O import() dinâmico funciona em qualquer versão e só roda
+// na hora de enviar um push, então um problema aqui nunca afeta login nem tarefas.
+let webpush = null;
 
-function configurarWebPush() {
-  if (webpushConfigurado) return;
+async function carregarWebPush() {
+  if (webpush) return webpush;
 
   const { VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY } = process.env;
 
@@ -34,8 +35,11 @@ function configurarWebPush() {
     throw new Error('Notificações push não configuradas (VAPID_*).');
   }
 
-  webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
-  webpushConfigurado = true;
+  const lib = await import('web-push');
+  lib.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+
+  webpush = lib;
+  return webpush;
 }
 
 function proximaTentativa(numero) {
@@ -65,7 +69,7 @@ async function enviarEmail(lembrete, tarefaAtual, usuarioAtual) {
 }
 
 async function enviarPush(lembrete, tarefaAtual) {
-  configurarWebPush();
+  const webpush = await carregarWebPush();
 
   const subscriptions = await sequelize.query(
     `SELECT id, endpoint, p256dh, auth
