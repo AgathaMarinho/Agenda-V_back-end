@@ -1,99 +1,263 @@
+
 const { Router } = require('express');
+const { QueryTypes } = require('sequelize');
+const sequelize = require('../db');
 const { tarefa } = require('../models');
 const { autenticar } = require('../middleware/auth');
 const { lerId } = require('../middleware/util');
 
 const router = Router();
 
-router.use(autenticar); // todas as rotas de tarefa exigem login
+router.use(autenticar);
 
-// GET /tarefas - lista somente as tarefas do usuário logado
+// GET /tarefas
 router.get('/', async (req, res) => {
-  res.json(await tarefa.findAll({
+  const tarefas = await tarefa.findAll({
     where: { usr_id: req.usuario.id },
-    order: [['id', 'ASC']]
-  }));
-});
-
-// GET /tarefas/:id - busca uma tarefa minha
-router.get('/:id', async (req, res) => {
-  const id = lerId(req.params.id);
-  if (!id) return res.status(400).json({ erro: 'id inválido' });
-
-  const t = await tarefa.findOne({
-    where: { id, usr_id: req.usuario.id }
+    order: [['id', 'ASC']],
   });
 
-  if (!t) return res.status(404).json({ erro: 'Tarefa não encontrada' });
-
-  res.json(t);
+  return res.json(tarefas);
 });
 
-// POST /tarefas - cria uma tarefa
+// GET /tarefas/:id
+router.get('/:id', async (req, res) => {
+  const id = lerId(req.params.id);
+
+  if (!id) {
+    return res.status(400).json({ erro: 'id inválido' });
+  }
+
+  const t = await tarefa.findOne({
+    where: { id, usr_id: req.usuario.id },
+  });
+
+  if (!t) {
+    return res.status(404).json({
+      erro: 'Tarefa não encontrada',
+    });
+  }
+
+  return res.json(t);
+});
+
+// POST /tarefas
 router.post('/', async (req, res) => {
   const { titulo, descricao, agendado_para } = req.body ?? {};
 
-  if (agendado_para != null && Number.isNaN(Date.parse(agendado_para))) {
-    return res.status(400).json({ erro: 'Data inválida' });
+  if (
+    agendado_para != null &&
+    Number.isNaN(Date.parse(agendado_para))
+  ) {
+    return res.status(400).json({
+      erro: 'Data inválida',
+    });
   }
 
-  // O dono vem do token, nunca do body.
   const nova = await tarefa.create({
     usr_id: req.usuario.id,
     titulo,
     descricao,
-    agendado_para
+    agendado_para,
   });
 
-  res.status(201).json(nova);
+  return res.status(201).json(nova);
 });
 
-// PATCH /tarefas/:id - edita uma tarefa minha
+// PATCH /tarefas/:id
 router.patch('/:id', async (req, res) => {
   const id = lerId(req.params.id);
-  if (!id) return res.status(400).json({ erro: 'id inválido' });
+
+  if (!id) {
+    return res.status(400).json({ erro: 'id inválido' });
+  }
 
   const { titulo, descricao, agendado_para } = req.body ?? {};
 
-  if (agendado_para != null && Number.isNaN(Date.parse(agendado_para))) {
-    return res.status(400).json({ erro: 'Data inválida' });
+  if (
+    agendado_para !== undefined &&
+    agendado_para !== null &&
+    Number.isNaN(Date.parse(agendado_para))
+  ) {
+    return res.status(400).json({
+      erro: 'Data inválida',
+    });
   }
 
-  // Busca já filtrando pelo dono.
-  const t = await tarefa.findOne({
-    where: { id, usr_id: req.usuario.id }
+  const resultado = await sequelize.transaction(async (transaction) => {
+    // Bloqueia primeiro a tarefa.
+    const t = await tarefa.findOne({
+      where: {
+        id,
+        usr_id: req.usuario.id,
+      },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+
+    if (!t) {
+      return null;
+    }
+
+    const dataAnterior = t.agendado_para;
+
+    const campos = {};
+
+    if (titulo !== undefined) {
+      campos.titulo = titulo;
+    }
+
+    if (descricao !== undefined) {
+      campos.descricao = descricao;
+    }
+
+    if (agendado_para !== undefined) {
+      campos.agendado_para = agendado_para;
+    }
+
+    await t.update(campos, { transaction });
+
+    const dataMudou =
+      agendado_para !== undefined &&
+      (
+        (dataAnterior == null && agendado_para !== null) ||
+        (dataAnterior !== null && agendado_para === null) ||
+        (
+          dataAnterior !== null &&
+          agendado_para !== null &&
+          new Date(dataAnterior).getTime() !==
+            new Date(agendado_para).getTime()
+        )
+      );
+
+    if (dataMudou) {
+      if (agendado_para === null) {
+        // Sem data, todos os lembretes da tarefa são removidos.
+        await sequelize.query(
+          `DELETE FROM lembretes
+           WHERE tarefa_id = :tarefa_id
+             AND usr_id = :usr_id`,
+          {
+            replacements: {
+              tarefa_id: id,
+              usr_id: req.usuario.id,
+            },
+            type: QueryTypes.DELETE,
+            transaction,
+          }
+        );
+      } else {
+        // Recalcula somente os canais que ainda não foram enviados.
+        // Também invalida reservas e reinicia as tentativas.
+        await sequelize.query(
+          `UPDATE lembretes
+           SET agendado_para =
+                 CAST(:nova_data AS TIMESTAMPTZ)
+                 - (antecedencia_minutos * INTERVAL '1 minute'),
+
+               processando_ate = NULL,
+               processamento_token = NULL,
+
+               email_tentar_em = NULL,
+               push_tentar_em = NULL,
+
+               tentativas_email = CASE
+                 WHEN enviar_email = TRUE
+                   AND email_enviado_em IS NULL
+                 THEN 0
+                 ELSE tentativas_email
+               END,
+
+               tentativas_push = CASE
+                 WHEN enviar_push = TRUE
+                   AND push_enviado_em IS NULL
+                 THEN 0
+                 ELSE tentativas_push
+               END
+
+           WHERE tarefa_id = :tarefa_id
+             AND usr_id = :usr_id
+             AND (
+               (enviar_email = TRUE AND email_enviado_em IS NULL)
+               OR
+               (enviar_push = TRUE AND push_enviado_em IS NULL)
+             )`,
+          {
+            replacements: {
+              nova_data: agendado_para,
+              tarefa_id: id,
+              usr_id: req.usuario.id,
+            },
+            transaction,
+          }
+        );
+      }
+    }
+
+    return t;
   });
 
-  if (!t) return res.status(404).json({ erro: 'Tarefa não encontrada' });
+  if (!resultado) {
+    return res.status(404).json({
+      erro: 'Tarefa não encontrada',
+    });
+  }
 
-  // Só altera os campos enviados.
-  const campos = {};
-  if (titulo !== undefined) campos.titulo = titulo;
-  if (descricao !== undefined) campos.descricao = descricao;
-  if (agendado_para !== undefined) campos.agendado_para = agendado_para;
-
-  await t.update(campos);
-
-  res.json(t);
+  return res.json(resultado);
 });
 
-// DELETE /tarefas/:id - exclui uma tarefa minha
+// DELETE /tarefas/:id
 router.delete('/:id', async (req, res) => {
   const id = lerId(req.params.id);
-  if (!id) return res.status(400).json({ erro: 'id inválido' });
 
-  // Só encontra a tarefa se ela pertencer ao usuário logado.
-  const t = await tarefa.findOne({
-    where: { id, usr_id: req.usuario.id }
-  });
-
-  if (!t) {
-    return res.status(404).json({ erro: 'Tarefa não encontrada' });
+  if (!id) {
+    return res.status(400).json({ erro: 'id inválido' });
   }
 
-  await t.destroy();
+  const excluida = await sequelize.transaction(async (transaction) => {
+    // Bloqueia primeiro a tarefa.
+    const t = await tarefa.findOne({
+      where: {
+        id,
+        usr_id: req.usuario.id,
+      },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
 
-  return res.json({ mensagem: 'Tarefa excluída com sucesso' });
+    if (!t) {
+      return false;
+    }
+
+    // Remove os lembretes antes de excluir a tarefa.
+    await sequelize.query(
+      `DELETE FROM lembretes
+       WHERE tarefa_id = :tarefa_id
+         AND usr_id = :usr_id`,
+      {
+        replacements: {
+          tarefa_id: id,
+          usr_id: req.usuario.id,
+        },
+        type: QueryTypes.DELETE,
+        transaction,
+      }
+    );
+
+    await t.destroy({ transaction });
+
+    return true;
+  });
+
+  if (!excluida) {
+    return res.status(404).json({
+      erro: 'Tarefa não encontrada',
+    });
+  }
+
+  return res.json({
+    mensagem: 'Tarefa excluída com sucesso',
+  });
 });
 
 module.exports = router;

@@ -13,6 +13,8 @@ app.use(express.json({ limit: '20kb' }));
 app.use('/auth', require('./routes/auth'));
 app.use('/usuarios', require('./routes/usuarios'));
 app.use('/tarefas', require('./routes/tarefas'));
+app.use('/lembretes', require('./routes/lembretes'));
+app.use('/cron', require('./routes/cron'));
 
 // Erros de todas as rotas (Express 5 já captura os das funções async)
 app.use((erro, req, res, next) => {
