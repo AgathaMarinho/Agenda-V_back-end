@@ -1,4 +1,3 @@
-
 const sequelize = require('../db');
 const { QueryTypes } = require('sequelize');
 const nodemailer = require('nodemailer');
@@ -22,11 +21,22 @@ const transporter = nodemailer.createTransport({
   },
 });
 
-webpush.setVapidDetails(
-  process.env.VAPID_SUBJECT,
-  process.env.VAPID_PUBLIC_KEY,
-  process.env.VAPID_PRIVATE_KEY
-);
+// Configura o web-push só quando for enviar um push. Fazer isso ao carregar o arquivo
+// derrubava a API inteira sempre que as variáveis VAPID_* não existiam ou eram inválidas.
+let webpushConfigurado = false;
+
+function configurarWebPush() {
+  if (webpushConfigurado) return;
+
+  const { VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY } = process.env;
+
+  if (!VAPID_SUBJECT || !VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
+    throw new Error('Notificações push não configuradas (VAPID_*).');
+  }
+
+  webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+  webpushConfigurado = true;
+}
 
 function proximaTentativa(numero) {
   const minutos = INTERVALOS_RETRY[numero - 1] || 180;
@@ -55,6 +65,8 @@ async function enviarEmail(lembrete, tarefaAtual, usuarioAtual) {
 }
 
 async function enviarPush(lembrete, tarefaAtual) {
+  configurarWebPush();
+
   const subscriptions = await sequelize.query(
     `SELECT id, endpoint, p256dh, auth
      FROM push_subscriptions

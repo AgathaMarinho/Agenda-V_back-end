@@ -1,4 +1,3 @@
-
 const express = require('express');
 const router = express.Router();
 const sequelize = require('../db');
@@ -9,6 +8,12 @@ const { tarefa } = require('../models');
 const { autenticar } = require('../middleware/auth');
 
 router.use(autenticar);
+
+// sem corpo JSON, req.body é undefined; assim a validação responde 400
+router.use((req, res, next) => {
+  req.body ??= {};
+  next();
+});
 
 const MAX_ANTECEDENCIA = 525600;
 

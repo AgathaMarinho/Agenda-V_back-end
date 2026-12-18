@@ -27,7 +27,8 @@ app.use((erro, req, res, next) => {
   if (erro.status >= 400 && erro.status < 500) {
     return res.status(erro.status).json({ erro: 'Requisição inválida' });
   }
-  console.error(erro.name); // não registra o SQL, que pode conter dados pessoais
+  // mostra a causa (ex.: coluna inexistente) sem registrar o SQL, que pode conter dados pessoais
+  console.error(erro.name, erro.parent?.message ?? erro.message);
   res.status(500).json({ erro: 'Erro interno' });
 });
 
