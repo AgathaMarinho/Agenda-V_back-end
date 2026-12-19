@@ -1,7 +1,7 @@
 const { Router } = require('express');
 const { QueryTypes } = require('sequelize');
 const sequelize = require('../db');
-const { tarefa, QUADRANTES } = require('../models');
+const { tarefa, usuario, QUADRANTES } = require('../models');
 const { autenticar } = require('../middleware/auth');
 const { lerId } = require('../middleware/util');
 
@@ -220,6 +220,61 @@ router.patch('/:id', async (req, res) => {
   }
 
   return res.json(resultado);
+});
+
+// POST /tarefas/:id/concluir
+// Exclui a tarefa (e seus lembretes) e soma 1 ao contador de conquistas.
+router.post('/:id/concluir', async (req, res) => {
+  const id = lerId(req.params.id);
+
+  if (!id) {
+    return res.status(400).json({ erro: 'id inválido' });
+  }
+
+  const total = await sequelize.transaction(async (transaction) => {
+    const t = await tarefa.findOne({
+      where: { id, usr_id: req.usuario.id },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+
+    // Se não achou, nada é contado: evita somar duas vezes no mesmo clique.
+    if (!t) {
+      return null;
+    }
+
+    await sequelize.query(
+      `DELETE FROM lembretes
+       WHERE tarefa_id = :tarefa_id
+         AND usr_id = :usr_id`,
+      {
+        replacements: { tarefa_id: id, usr_id: req.usuario.id },
+        type: QueryTypes.DELETE,
+        transaction,
+      }
+    );
+
+    await t.destroy({ transaction });
+
+    // Soma no banco (atômico), sem ler e regravar o valor.
+    await usuario.increment('tarefas_concluidas', {
+      by: 1,
+      where: { id: req.usuario.id },
+      transaction,
+    });
+
+    const u = await usuario.findByPk(req.usuario.id, { transaction });
+    return u.tarefas_concluidas;
+  });
+
+  if (total === null) {
+    return res.status(404).json({ erro: 'Tarefa não encontrada' });
+  }
+
+  return res.json({
+    mensagem: 'Tarefa concluída',
+    tarefas_concluidas: total,
+  });
 });
 
 // DELETE /tarefas/:id

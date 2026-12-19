@@ -14,6 +14,7 @@ const publico = (u) => ({
   nome: u.nome,
   email: u.email,
   tipo: u.tipo,
+  tarefas_concluidas: u.tarefas_concluidas ?? 0,
   criado_em: u.criado_em,
 });
 

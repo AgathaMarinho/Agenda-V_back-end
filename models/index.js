@@ -42,6 +42,11 @@ const usuario = sequelize.define('usuario', {
     allowNull: false,
     defaultValue: 0
   },
+  tarefas_concluidas: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+    defaultValue: 0
+  },
   criado_em: {
     type: DataTypes.DATE,
     allowNull: false,
