@@ -1,4 +1,3 @@
-
 const bcrypt = require('bcrypt');
 const { DataTypes } = require('sequelize');
 const sequelize = require('../db');
@@ -59,6 +58,10 @@ usuario.addHook('beforeSave', async (u) => {
   }
 });
 
+// fazer = importante + urgente | agendar = importante + não urgente
+// delegar = urgente + não importante | eliminar = nem um nem outro
+const QUADRANTES = ['fazer', 'agendar', 'delegar', 'eliminar'];
+
 const tarefa = sequelize.define('tarefa', {
   id: {
     type: DataTypes.BIGINT,
@@ -76,6 +79,12 @@ const tarefa = sequelize.define('tarefa', {
   },
   agendado_para: {
     type: DataTypes.DATE
+  },
+  // Matriz de Eisenhower. NULL = ainda não classificada.
+  quadrante: {
+    type: DataTypes.STRING(10),
+    allowNull: true,
+    validate: { isIn: [QUADRANTES] }
   },
 }, {
   tableName: 'tarefa',
@@ -96,4 +105,4 @@ tarefa.belongsTo(usuario, {
   foreignKey: fk
 });
 
-module.exports = { usuario, tarefa };
+module.exports = { usuario, tarefa, QUADRANTES };

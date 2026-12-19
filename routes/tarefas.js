@@ -1,12 +1,15 @@
-
 const { Router } = require('express');
 const { QueryTypes } = require('sequelize');
 const sequelize = require('../db');
-const { tarefa } = require('../models');
+const { tarefa, QUADRANTES } = require('../models');
 const { autenticar } = require('../middleware/auth');
 const { lerId } = require('../middleware/util');
 
 const router = Router();
+
+// undefined = não enviado; null = sem quadrante; senão precisa ser um válido.
+const quadranteInvalido = (q) =>
+  q !== undefined && q !== null && !QUADRANTES.includes(q);
 
 router.use(autenticar);
 
@@ -43,7 +46,7 @@ router.get('/:id', async (req, res) => {
 
 // POST /tarefas
 router.post('/', async (req, res) => {
-  const { titulo, descricao, agendado_para } = req.body ?? {};
+  const { titulo, descricao, agendado_para, quadrante } = req.body ?? {};
 
   if (
     agendado_para != null &&
@@ -54,11 +57,16 @@ router.post('/', async (req, res) => {
     });
   }
 
+  if (quadranteInvalido(quadrante)) {
+    return res.status(400).json({ erro: 'Quadrante inválido' });
+  }
+
   const nova = await tarefa.create({
     usr_id: req.usuario.id,
     titulo,
     descricao,
     agendado_para,
+    quadrante,
   });
 
   return res.status(201).json(nova);
@@ -72,7 +80,11 @@ router.patch('/:id', async (req, res) => {
     return res.status(400).json({ erro: 'id inválido' });
   }
 
-  const { titulo, descricao, agendado_para } = req.body ?? {};
+  const { titulo, descricao, agendado_para, quadrante } = req.body ?? {};
+
+  if (quadranteInvalido(quadrante)) {
+    return res.status(400).json({ erro: 'Quadrante inválido' });
+  }
 
   if (
     agendado_para !== undefined &&
@@ -113,6 +125,10 @@ router.patch('/:id', async (req, res) => {
 
     if (agendado_para !== undefined) {
       campos.agendado_para = agendado_para;
+    }
+
+    if (quadrante !== undefined) {
+      campos.quadrante = quadrante;
     }
 
     await t.update(campos, { transaction });
